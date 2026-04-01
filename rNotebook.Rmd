@@ -1,0 +1,1787 @@
+---
+title: "Manuscript Notebook"
+output: html_notebook
+---
+
+# Preparation
+
+## Install and load packages
+
+```{r Install Packages}
+# Prefer requireNamespace(): fast check, doesn't attach the package
+install.packages("tidyverse")
+
+if (!requireNamespace("broom", quietly = TRUE)) {
+  install.packages("broom", dependencies = TRUE, quiet = TRUE)
+}
+install.packages("ggpubr")
+if (!requireNamespace("moments", quietly = TRUE)) {
+  install.packages("moments", dependencies = TRUE, quiet = TRUE)
+}
+if (!requireNamespace("ggtext", quietly = TRUE)) {
+  install.packages("ggtext", dependencies = TRUE, quiet = TRUE)
+}
+if (!requireNamespace("ggpmisc", quietly = TRUE)) {
+  install.packages("ggpmisc", dependencies = TRUE, quiet = TRUE)
+}
+if (!requireNamespace("ggplot2", quietly = TRUE)) {
+  install.packages("ggplot2", dependencies = TRUE, quiet = TRUE)
+}
+if (!requireNamespace("glue", quietly = TRUE)) {
+  install.packages("glue", dependencies = TRUE, quiet = TRUE)
+}
+if (!requireNamespace("MASS", quietly = TRUE)) {
+  install.packages("MASS", dependencies = TRUE, quiet = TRUE)
+}
+if (!requireNamespace("lmtest", quietly = TRUE)) {
+  install.packages("lmtest", dependencies = TRUE, quiet = TRUE)
+}
+if (!requireNamespace("car", quietly = TRUE)) {
+  install.packages("car", dependencies = TRUE, quiet = TRUE)
+}
+if (!requireNamespace("patchwork", quietly = TRUE)) {
+  install.packages("patchwork", dependencies = TRUE, quiet = TRUE)
+}
+if (!requireNamespace("ggfortify", quietly = TRUE)) {
+  install.packages("ggfortify", dependencies = TRUE, quiet = TRUE)
+}
+if (!requireNamespace("lmtest", quietly = TRUE)) {
+  install.packages("lmtest", dependencies = TRUE, quiet = TRUE)
+}
+if (!requireNamespace("lubridate", quietly = TRUE)) {
+  install.packages("lubridate", dependencies = TRUE, quiet = TRUE)
+}
+if (!requireNamespace("car", quietly = TRUE)) {
+  install.packages("car", dependencies = TRUE, quiet = TRUE)
+}
+if (!requireNamespace("corrplot", quietly = TRUE)) {
+  install.packages("corrplot", dependencies = TRUE, quiet = TRUE)
+}
+
+```
+
+```{r Load Packages}
+# Now attach it so its functions are on the search path
+library(tidyverse)
+library(broom)
+library(ggplot2)
+library(ggpubr)
+#library(moments)
+library(ggtext)
+library(ggpmisc)
+library(lmtest)
+library(MASS)
+library(car)
+library(ggfortify)
+library(patchwork)
+library(stats)
+library(lubridate)
+library(car)
+library(corrplot)
+library(dplyr)
+```
+
+## Created Functions
+
+### Inspect Outliers
+
+```{r Inspect Outlier Function}
+inspect_outlier <- function(df, row_id, allCol = FALSE) {
+  
+  # 1. Identify the specific row safely
+  target_row <- df[row.names(df) == as.character(row_id), ]
+  
+  if (nrow(target_row) == 0) {
+    stop(paste("Row", row_id, "not found. Check row names."))
+  }
+  
+  # 2. Determine which columns to process
+  if (allCol) {
+    # Process ALL columns
+    cols_to_process <- names(df)
+  } else {
+    # Process ONLY numeric columns
+    cols_to_process <- names(df)[sapply(df, is.numeric)]
+  }
+  
+  # 3. Main Loop: Iterate through selected columns to build the table
+  # We use lapply to process each column individually
+  results_list <- lapply(cols_to_process, function(col_name) {
+    
+    col_data <- df[[col_name]]
+    val <- target_row[[col_name]]
+    
+    # Initialize placeholders
+    col_median <- NA
+    col_diff <- NA
+    col_dist <- NA
+    
+    # --- NUMERIC HANDLING ---
+    if (is.numeric(col_data)) {
+      # Calculate Median and Difference
+      col_median <- median(col_data, na.rm = TRUE)
+      col_diff <- val - col_median
+      
+      # Calculate Normality / Z-score
+      x_clean <- na.omit(col_data)
+      
+      # Shapiro constraints: 3 <= n <= 5000 and non-zero variance
+      if (length(x_clean) < 3 || length(x_clean) > 5000 || var(x_clean) == 0) {
+        col_dist <- "N/A (Size/Var)"
+      } else {
+        sw_test <- shapiro.test(x_clean)
+        
+        if (sw_test$p.value > 0.05) {
+          # Normal Distribution -> Z-score
+          sigma <- sd(x_clean)
+          mu <- mean(x_clean)
+          z <- (val - mu) / sigma
+          col_dist <- paste(round(z, 2), "SD")
+        } else {
+          # Non-normal
+          col_dist <- "Non-normal dist"
+        }
+      }
+    } 
+    # --- NON-NUMERIC HANDLING (Strings/Factors) ---
+    else {
+      # For strings, we leave metrics as NA, but ensure value is character
+      val <- as.character(val) 
+    }
+    
+    # Return a named vector for this column
+    return(c(
+      Outlier_Value = val, 
+      Dataset_Median = col_median, 
+      Diff_from_Median = col_diff, 
+      Distribution_Context = col_dist
+    ))
+  })
+  
+  # 4. Convert list to Data Frame
+  # do.call(rbind) stacks the results
+  final_table <- do.call(rbind, results_list)
+  row.names(final_table) <- cols_to_process
+  
+  # 5. Formatting Helper
+  format_num <- function(x) {
+    if (is.na(x) || x == "NA") return("NA")
+    
+    # If it's a string (like "Non-normal dist"), return it as is
+    if (suppressWarnings(is.na(as.numeric(x)))) return(x)
+    
+    # Convert to numeric for checking size
+    num_x <- as.numeric(x)
+    
+    if (num_x == 0) return("0")
+    
+    if (abs(num_x) >= 10000 | abs(num_x) < 0.0001) {
+      return(format(num_x, scientific = TRUE, digits = 4))
+    } else {
+      return(format(num_x, scientific = FALSE, digits = 4, drop0trailing = TRUE))
+    }
+  }
+  
+  # 6. Apply Formatting
+  final_formatted <- apply(final_table, c(1,2), format_num)
+  
+  # 7. Print Output
+  cat("------------------------------------------------\n")
+  cat(paste("INSPECTION FOR ROW ID:", row_id, "\n"))
+  cat("------------------------------------------------\n")
+  print(as.data.frame(final_formatted))
+  cat("\n")
+}
+```
+
+### Regression Plot
+
+```{r Regression Plot Function}
+
+make_reg_plot <- function(data, xvar, yvar, xlab, ylab, elementSize = 14, panel_label = " ", plot_title = NULL, title_size = 24, title_margin = 15, eq_x = "right", eq_y = "bottom", eq_size = 4, aspect_ratio = NULL) {
+
+  ggplot(data, aes(x = .data[[xvar]], y = .data[[yvar]])) +
+    geom_point(alpha = 0.7) +
+    
+    geom_smooth(
+      method = "lm",
+      se = TRUE,
+      linewidth = 1,
+      color = "black" 
+    ) +
+    
+    stat_poly_eq(
+      aes(label = paste0(
+        "atop(",                     # -- Start stacking --
+        after_stat(eq.label),        # 1. The equation
+        ", ",                        # -- Comma and newline --
+        after_stat(adj.rr.label),    # 2. Adjusted R-squared
+        " * \", \" * ",              # -- Comma and space
+        after_stat(p.value.label),   # 3. P-value
+        ")"                          # -- End stacking --
+        )
+      ), 
+      label.x = eq_x, 
+      label.y = eq_y,
+      size = eq_size
+    ) +
+    
+    theme_bw(
+      
+    ) +
+    
+    theme(
+      aspect.ratio = aspect_ratio,
+      text = element_text(size = elementSize),
+      plot.title = 
+        element_text(
+        size = title_size,
+        face = "bold",
+        hjust = .5,
+        margin = margin(
+          b = title_margin
+          )
+        ) 
+      ) +
+    
+    labs(title = plot_title, x = xlab, y = ylab) + 
+    
+    annotate(
+      "text",
+      x = -Inf, y = Inf,
+      label = panel_label,
+      hjust = -0.2, vjust = 1.5,
+      size = 5, fontface = "bold"
+    )
+}
+```
+
+### AV Plot
+```{r}
+library(ggplot2)
+library(ggpmisc)
+
+make_av_plot <- function(model, var_of_interest, xlab = NULL, ylab = NULL, elementSize = 14, panel_label = " ", plot_title = NULL, title_size = 24, title_margin = 15, eq_x = "right", eq_y = "bottom", eq_size = 4, aspect_ratio = NULL) {
+  
+  # 1. Extract the data and formulas from the provided model
+  model_data <- model$model
+  dep_var <- as.character(formula(model)[[2]])
+  indep_vars <- attr(terms(model), "term.labels")
+  
+  if (!var_of_interest %in% indep_vars) {
+    stop("The variable of interest must be exactly as it appears in the model.")
+  }
+  
+  # 2. Identify all *other* variables to partial out
+  other_vars <- setdiff(indep_vars, var_of_interest)
+  
+  # 3. Create the partial formulas
+  if (length(other_vars) == 0) {
+    # Fallback just in case it's passed a simple regression
+    form_y <- as.formula(paste(dep_var, "~ 1"))
+    form_x <- as.formula(paste(var_of_interest, "~ 1"))
+  } else {
+    form_y <- as.formula(paste(dep_var, "~", paste(other_vars, collapse = " + ")))
+    form_x <- as.formula(paste(var_of_interest, "~", paste(other_vars, collapse = " + ")))
+  }
+  
+  # 4. Calculate the purified residuals
+  res_y <- resid(lm(form_y, data = model_data))
+  res_x <- resid(lm(form_x, data = model_data))
+  
+  # Combine into a temporary dataframe for ggplot
+  plot_data <- data.frame(res_x = res_x, res_y = res_y)
+  
+  # Set default labels to indicate they are residuals if none are provided
+  if (is.null(xlab)) xlab <- paste(var_of_interest, "| others")
+  if (is.null(ylab)) ylab <- paste(dep_var, "| others")
+  
+  # 5. Build the plot using your custom architecture
+  ggplot(plot_data, aes(x = res_x, y = res_y)) +
+    geom_point(alpha = 0.7) +
+    
+    geom_smooth(
+      method = "lm",
+      se = TRUE,
+      linewidth = 1,
+      color = "black" 
+    ) +
+    
+    stat_poly_eq(
+      aes(label = paste0(
+        "atop(",                     # -- Start stacking --
+        after_stat(eq.label),        # 1. The equation
+        ", ",                        # -- Comma and newline --
+        after_stat(adj.rr.label),    # 2. Adjusted R-squared
+        " * \", \" * ",              # -- Comma and space
+        after_stat(p.value.label),   # 3. P-value
+        ")"                          # -- End stacking --
+      )
+      ), 
+      label.x = eq_x, 
+      label.y = eq_y,
+      size = eq_size
+    ) +
+    
+    theme_bw(
+      
+    ) +
+    
+    theme(
+      aspect.ratio = aspect_ratio,
+      text = element_text(size = elementSize),
+      plot.title = 
+        element_text(
+          size = title_size,
+          face = "bold",
+          hjust = .5,
+          margin = margin(
+            b = title_margin
+          )
+        ) 
+    ) +
+    
+    labs(title = plot_title, x = xlab, y = ylab) + 
+    
+    annotate(
+      "text",
+      x = -Inf, y = Inf,
+      label = panel_label,
+      hjust = -0.2, vjust = 1.5,
+      size = 5, fontface = "bold"
+    )
+}
+```
+
+
+### Combined Plots
+
+```{r}
+combine_plots <- function(p1 = NULL, p2 = NULL, p3 = NULL, p4 = NULL, plotTitle = NULL, plotSub = NULL, titleSize = 20, titleJust = .5, titleMar = 15) {
+  
+  # 0 Plots
+  if (is.null(p1) && is.null(p2) && is.null(p3) && is.null(p4)) {
+    print("You have not entered any plots as parameters. Enter 1-4 plots as p1 = <plot>, p2 =...")
+    return(invisible(NULL))
+  }
+  
+  # 1 Plot
+  if (!is.null(p1) && is.null(p2) && is.null(p3) && is.null(p4)) {
+    print("Only p1 found, pasting graph")
+    print(p1)
+    return(invisible(p1))
+  }
+  
+  # 2 Plots
+  if (!is.null(p1) && !is.null(p2) && is.null(p3) && is.null(p4)) {
+    cplot <- (p1 | p2)
+  }
+  
+  # 3 Plots
+  if (!is.null(p1) && !is.null(p2) && !is.null(p3) && is.null(p4)) {
+    cplot <- (p1 | p2) / p3
+  }
+  
+  # 4 Plots
+  if (!is.null(p1) && !is.null(p2) && !is.null(p3) && !is.null(p4)) {
+    cplot <- (p1 | p2) / (p3 | p4)
+  }
+  
+  # Apply annotations to the combined plot
+  cplot <- cplot + plot_annotation(
+    title = plotTitle,
+    subtitle = plotSub,
+    theme = theme(
+      plot.title = element_text(
+        size = titleSize,
+        face = "bold",
+        hjust = titleJust,
+        margin = margin(b = titleMar)
+      ),
+    )
+  )
+  
+  print(cplot)
+  return(invisible(cplot))
+}
+
+# Example: combine_plot(p1 = pLFigA, p2 = pLFigB, plotTitle = "Combined Results")
+```
+
+### Combined Plots 2
+```{r}
+library(ggplot2)
+library(patchwork)
+
+combine_plots2 <- function(p1 = NULL, p2 = NULL, p3 = NULL, p4 = NULL, plotTitle = NULL, plotSub = NULL, titleSize = 20, titleJust = .5, titleMar = 15, x_lim = 2) { 
+  
+  # 1. Collect inputs into a list and filter out the NULLs
+  plots <- list(p1, p2, p3, p4)
+  plots <- plots[!sapply(plots, is.null)]
+  
+  # Error handling for 0 plots
+  if (length(plots) == 0) {
+    message("You have not entered any plots as parameters. Enter 1-4 plots as p1 = <plot>, p2 = ...")
+    return(invisible(NULL))
+  }
+  
+  # 2. Dynamically adjust margins and remove inner Y-axes
+  n <- length(plots)
+  for (i in seq_len(n)) {
+    # Base margins: Top, Right, Bottom, Left
+    t <- 5; r <- 5; b <- 5; l <- 5
+    
+    # Remove right margin for all but the last plot
+    if (i < n) r <- 0 
+    # Remove left margin for all but the first plot
+    if (i > 1) l <- 0 
+    
+    # Blank out the Y-axis for inner plots so they don't push the plots apart
+    inner_axis_theme <- theme()
+    if (i > 1) {
+      inner_axis_theme <- theme(
+        axis.text.y = element_blank(),
+        axis.ticks.y = element_blank(),
+        axis.title.y = element_blank()
+      )
+    }
+    
+    # Apply these specific theme adjustments to each plot
+    plots[[i]] <- plots[[i]] + 
+      theme(plot.margin = margin(t, r, b, l, unit = "pt")) +
+      inner_axis_theme
+  }
+  
+  # 3. Arrange plots side-by-side (1 row)
+  cplot <- wrap_plots(plots, nrow = 1) 
+  
+  # 4. Apply annotations, layout rules, and uniform scales
+  cplot <- cplot + 
+    plot_layout(axes = "collect") + 
+    plot_annotation(
+      title = plotTitle,
+      subtitle = plotSub,
+      theme = theme(
+        plot.title = element_text(
+          size = titleSize,
+          face = "bold",
+          hjust = titleJust,
+          margin = margin(b = titleMar)
+        )
+      )
+    ) & 
+    # Standardize X-axis: center at 0, symmetric limits, ticks every 1 unit
+    scale_x_continuous(
+      limits = c(-x_lim, x_lim), 
+      breaks = seq(-x_lim, x_lim, by = 1)
+    ) &
+    # CRITICAL: Uncommented the Y-scale so limits align perfectly across the seam
+    scale_y_continuous(limits = c(-2, 2)) & 
+    
+    # Force 0 spacing between the panels and add the border
+    theme(
+      panel.spacing = unit(0, "pt"), # Eliminates the patchwork gap
+      panel.border = element_rect(color = "black", fill = NA, linewidth = 1) 
+    )
+  
+  print(cplot)
+  return(invisible(cplot))
+}
+
+```
+
+## Data
+
+## Upload
+
+```{r Upload Data}
+# Collected data
+collectData <- read_csv("data/mainData.csv")
+
+
+# Env Data
+# Early Data: ADA, OK US (USC00340017)
+eEnvData <- read_csv("data/env2011.csv", skip = 1, col_names = TRUE) 
+
+# Later Data: 
+# CENTRAHOMA 2 ESE, OK US (USC00341648) 
+lEnvData <- read_csv("data/env2026.csv", skip = 1, col_names = TRUE)
+
+# CO2 Data
+co2Data <- read_csv("data/yearlyCo2.csv")
+```
+
+## Data Prep
+
+### Merge data
+
+```{r Merge Data}
+envData <- merge(eEnvData, lEnvData, all = TRUE)
+
+```
+
+## Make Env Data Annual
+
+```{r Annualize Data}
+# 2. Create the new dataframe with yearly averages
+envAvgData <- envData %>%
+  # Convert the Date column to actual Date objects, then extract the Year
+  mutate(Date = as.Date(Date),
+         Year = year(Date)) %>%
+  # Remove the original Date column since we are averaging by year
+  dplyr::select(-Date) %>%
+  # Group the data by the new Year column
+  group_by(Year) %>%
+  # Calculate the mean for all remaining columns, ignoring NA values
+  summarise(across(everything(), ~ mean(.x, na.rm = TRUE)))
+```
+
+### Combine Dataframes Together
+
+```{r Make Master Data}
+masterData <- collectData %>%
+  left_join(envAvgData, by = "Year")
+
+# Do the same with CO2
+# first capitalize CO2 Year
+co2Data <- dplyr::rename(co2Data, 
+                     "Year" = "year",
+                     "Yearly_CO2" = "mean"
+                  )
+
+masterData <- masterData %>%
+  left_join(co2Data, by = "Year")
+```
+
+### Trim Dataframe to Important Col
+
+```{r Clean Data}
+masterData <- masterData %>%
+  dplyr::select(Year, Date,
+         top1, top2, top3, 
+         stomatatop1b, stomatatop2b, stomatatop3b,
+         stomatatop1c, stomatatop2c, stomatatop3c,
+         bottom1, bottom2, bottom3,
+         stomatabottom1b, stomatabottom2b, stomatabottom3b,
+         stomatabottom1c, stomatabottom2c, stomatabottom3c,
+         LeafAreaCM, LeafWeightG,
+         `TMAX (Degrees Fahrenheit)`, `TMIN (Degrees Fahrenheit)`, `PRCP (Inches)`,
+         Yearly_CO2)
+
+# Rename Col
+masterData <- masterData %>% 
+  dplyr::rename(
+    "Average Tmax" = "TMAX (Degrees Fahrenheit)",
+    "Average Tmin" = "TMIN (Degrees Fahrenheit)",
+    "Precip (in)" = "PRCP (Inches)"
+  )
+```
+
+### Make New Col
+
+```{r New Col}
+# Averages
+masterData <- masterData %>%
+  mutate(
+    upperE = rowMeans(dplyr::select(., top1, top2, top3, 
+                             stomatatop1b, stomatatop2b, stomatatop3b), 
+                      na.rm = TRUE),
+    bottomE = rowMeans(dplyr::select(., bottom1, bottom2, bottom3,
+                              stomatabottom1b, stomatabottom2b, stomatabottom3b), 
+                       na.rm = TRUE)
+  )
+
+##create variables for density (stomata/um2)
+masterData$UpperD=masterData$upperE/(pi*((450/2)^2))
+masterData$LowerD=masterData$bottomE/(pi*((450/2)^2))
+masterData$StomatalRatio=masterData$UpperD/masterData$LowerD
+
+# Create SLA
+masterData$SLA<-masterData$LeafAreaCM/masterData$LeafWeightG
+
+# Log transformations
+masterData$tweight <- log10(masterData$LeafWeightG + 1)
+masterData$tarea <- log10(masterData$LeafAreaCM + 1)
+masterData$tTempMax <- log10(masterData$`Average Tmax`)
+masterData$tTempMin <- log10(masterData$`Average Tmin`)
+masterData$tPrecip <- log10(masterData$`Precip (in)` + 1)
+```
+
+## Make a Delayed Dataframe
+
+```{r Delayed Data}
+delayEnvAvgData <- envAvgData 
+
+delayEnvAvgData$Year = envAvgData$Year+1
+
+delayEnvAvgData <- dplyr::rename(delayEnvAvgData, 
+                     "LastYearTMax" = "TMAX (Degrees Fahrenheit)", 
+                    "LastYearTMin" = "TMIN (Degrees Fahrenheit)",
+                    "LastYearPrecip(in)" = "PRCP (Inches)"
+                  )
+
+
+delayCo2Data <- co2Data
+
+delayCo2Data$Year = co2Data$Year+1
+
+delayCo2Data <- dplyr::rename(delayCo2Data,
+                     "LastYearCO2" = "Yearly_CO2"
+                  )
+```
+
+```{r Delayed Master df}
+delayMasterData <- collectData %>%
+  left_join(delayEnvAvgData, by = "Year")
+
+
+delayMasterData <- delayMasterData %>%
+  left_join(delayCo2Data, by = "Year")
+```
+
+### Trim Delayed df
+
+```{r Clean Delay}
+delayMasterData <- delayMasterData %>%
+  dplyr::select(Year, Date,
+         top1, top2, top3, 
+         stomatatop1b, stomatatop2b, stomatatop3b,
+         stomatatop1c, stomatatop2c, stomatatop3c,
+         bottom1, bottom2, bottom3,
+         stomatabottom1b, stomatabottom2b, stomatabottom3b,
+         stomatabottom1c, stomatabottom2c, stomatabottom3c,
+         LeafAreaCM, LeafWeightG,
+         LastYearTMax, LastYearTMin, `LastYearPrecip(in)`,
+         LastYearCO2)
+```
+
+### Edit Col
+
+```{r Delayed add Col}
+# Averages
+delayMasterData <- delayMasterData %>%
+  mutate(
+    upperE = rowMeans(dplyr::select(., top1, top2, top3, 
+                             stomatatop1b, stomatatop2b, stomatatop3b), 
+                      na.rm = TRUE),
+    bottomE = rowMeans(dplyr::select(., bottom1, bottom2, bottom3,
+                              stomatabottom1b, stomatabottom2b, stomatabottom3b), 
+                       na.rm = TRUE)
+  )
+
+##create variables for density (stomata/um2)
+delayMasterData$UpperD=delayMasterData$upperE/(pi*((450/2)^2))
+delayMasterData$LowerD=delayMasterData$bottomE/(pi*((450/2)^2))
+delayMasterData$StomatalRatio=delayMasterData$UpperD/masterData$LowerD
+
+# Create SLA
+delayMasterData$SLA<-masterData$LeafAreaCM/delayMasterData$LeafWeightG
+
+# Log transformations
+delayMasterData$tweight <- log10(delayMasterData$LeafWeightG + 1)
+delayMasterData$tarea <- log10(delayMasterData$LeafAreaCM + 1)
+delayMasterData$tTempMax <- log10(delayMasterData$`LastYearTMax`)
+delayMasterData$tTempMin <- log10(delayMasterData$`LastYearTMin`)
+delayMasterData$tPrecip <- log10(delayMasterData$`LastYearPrecip(in)` + 1)
+```
+
+## Scaled Dataframes
+
+```{r Make Scaled df}
+
+
+# Scale variables (mean = 0, sd = 1) using the built in scale() function
+scaledData <- masterData %>%
+  mutate(
+    across(
+      c(UpperD, LowerD, StomatalRatio, SLA, tweight, tarea,
+        tTempMax, tTempMin, tPrecip, Yearly_CO2, LeafAreaCM, LeafWeightG, Yearly_CO2),
+      ~ as.numeric(scale(.))
+    )
+  )
+
+# Same with Delayed Data
+delayScaledData <- delayMasterData %>%
+  mutate(
+    across(
+      c(UpperD, LowerD, StomatalRatio, SLA, tweight, tarea,
+        tTempMax, tTempMin, tPrecip, LastYearCO2, LeafAreaCM, LeafWeightG, LastYearCO2),
+      ~ as.numeric(scale(.))
+    )
+  )
+
+#remove individual cols
+scaledData <- scaledData %>%
+  dplyr::select(
+    -c(top1, top2, top3, stomatatop1b, stomatatop2b, stomatatop3b, stomatatop1c, stomatatop2c, stomatatop3c, bottom1, bottom2, bottom3, stomatabottom1b, stomatabottom2b, stomatabottom3b, stomatabottom1c, stomatabottom2c, stomatabottom3c)
+    )
+
+#remove individual cols
+delayScaledData <- delayScaledData %>%
+  dplyr::select(
+    -c(top1, top2, top3, stomatatop1b, stomatatop2b, stomatatop3b, stomatatop1c, stomatatop2c, stomatatop3c, bottom1, bottom2, bottom3, stomatabottom1b, stomatabottom2b, stomatabottom3b, stomatabottom1c, stomatabottom2c, stomatabottom3c)
+    )
+
+```
+
+## Alternative Dataset Growing Season
+
+```{r}
+# 1. Read the datasets (skipping the first row with the station name)
+
+#eEnvData <- read_csv("env2011.csv", skip = 1)
+#lEnvData <- read_csv("env2026.csv", skip = 1)
+
+# Combine into one large dataset
+combined_df <- bind_rows(eEnvData, lEnvData)
+
+# Ensure Date column is in Date format
+combined_df$Date <- as.Date(combined_df$Date)
+
+# Ensure Date column is in Date format
+combined_df$Date <- as.Date(combined_df$Date)
+
+# 2. Select data between March and September
+filtered_df <- combined_df %>%
+  filter(month(Date) >= 3 & month(Date) <= 9)
+
+# 3. Average datapoints with multiple days, then sum for yearly total AND count days
+yearly_precip <- filtered_df %>%
+  # Group by exact Date to average out multiple readings for the same day
+  group_by(Date) %>%
+  summarize(Daily_Avg_PRCP = mean(`PRCP (Inches)`, na.rm = TRUE), .groups = 'drop') %>%
+  
+  # Remove NAs from Daily_Avg_PRCP so we only count days that actually have data
+  filter(!is.na(Daily_Avg_PRCP)) %>%
+  
+  # Extract the Year, group by it, and sum the daily averages & count the rows
+  mutate(Year = year(Date)) %>%
+  group_by(Year) %>%
+  summarize(
+    Total_Precipitation = sum(Daily_Avg_PRCP),
+    Days_Count = n()  # This counts how many valid days are in the year
+  )
+
+# View the result
+head(yearly_precip)
+
+# If you want to create a Normalized metric (Average Precipitation Per Day):
+yearly_precip <- yearly_precip %>%
+  mutate(Normalized_Daily_Precip = Total_Precipitation / Days_Count)
+
+
+# Scale the Normalized Metric
+yearly_precip <- yearly_precip %>%
+  mutate(
+    across(
+      c(Normalized_Daily_Precip),
+      ~ as.numeric(scale(.))
+    )
+  )
+
+#Make Delayed version
+delay_yearly_precip <- yearly_precip
+delay_yearly_precip$Year = delay_yearly_precip$Year+1
+
+# View with normalization
+head(yearly_precip)
+head(delay_yearly_precip)
+```
+
+### Uncomment to use Alt Dataset
+
+```{r}
+
+scaledData <- scaledData %>%
+  left_join(yearly_precip, by = "Year") %>%
+  dplyr::select(-Total_Precipitation, -Days_Count, -tPrecip) %>%
+  dplyr::rename(tPrecip = Normalized_Daily_Precip)
+  
+  
+delayScaledData <- delayScaledData %>%
+  left_join(delay_yearly_precip, by = "Year") %>%
+  dplyr::select(-Total_Precipitation, -Days_Count, -tPrecip) %>%
+  dplyr::rename(tPrecip = Normalized_Daily_Precip)
+```
+
+# Analysis
+
+## StepAIC
+
+```{r}
+
+models <- c("UpperD", "LowerD", "StomatalRatio", "SLA", "tweight", "tarea")
+modelNames <- c("UpperDensity", "LowerDensity", "SR", "SLA", "Mass", "Area")
+
+initialModels <- list()
+stepwiseModels <- list()
+
+for (i in seq_along(models)) {
+  
+  cat("\n==================================================\n")
+  cat("Running stepAIC for:", models[i], "\n")
+  cat("==================================================\n")
+  
+  # 1. Identify only the columns needed for THIS specific model
+  needed_columns <- c(models[i], "tTempMax", "tTempMin", "tPrecip", "Yearly_CO2")
+  
+  # 2. Subset the data to just those columns, THEN omit NAs
+  # This saves rows that might have NAs in unrelated columns
+  model_data <- na.omit(scaledData[, needed_columns])
+  
+  # Print the number of rows being used to ensure we have enough data
+  cat("Number of observations used:", nrow(model_data), "\n\n")
+  
+  # 3. Dynamically build the formula
+  f <- as.formula(paste(models[i], "~ tTempMax + tTempMin + tPrecip + Yearly_CO2"))
+  
+  # 4. Fit the initial full model using the custom clean data
+  full_model <- lm(f, data = model_data)
+  initialModels[[modelNames[i]]] <- full_model
+  
+  # 5. Run the stepwise regression
+  step_model <- stepAIC(full_model, direction = "both", trace = TRUE)
+  
+  # 6. Store and print
+  stepwiseModels[[modelNames[i]]] <- step_model
+  #print(summary(step_model))
+  
+}
+
+rm(initialModels)
+
+summary(stepwiseModels$UpperDensity)
+summary(stepwiseModels$LowerDensity)
+summary(stepwiseModels$SR)
+
+summary(stepwiseModels$Mass)
+summary(stepwiseModels$Area)
+summary(stepwiseModels$SLA)
+
+
+```
+
+Upper = no predictive model
+
+Lower = TMin (Significant)
+
+SR = TMin (not Significant)
+
+Mass = CO2 (Very Significant)
+
+Area = CO2 (Very Significant)
+
+SLA = No relation
+
+### Diagnostics
+
+#### 2x2 Diagnostics
+
+```{r}
+
+for (model_name in names(stepwiseModels)) {
+  
+  cat("\n--- Generating Diagnostic Plots for:", model_name, "---\n")
+  
+  # Set up the 2x2 grid
+  par(mfrow = c(2, 2))
+  
+  # Extract the model by name and plot it
+  plot(stepwiseModels[[model_name]], main = model_name)
+  
+}
+
+# If you meant to plot one of your stepwise models, call it by name:
+# plot(stepwiseModels$UpperDensity)
+```
+
+#### Influence Plot
+
+```{r}
+
+infNames <- c("upper", "lower", "sr", "sla", "tweight", "tarea")
+infPlots <- list()
+
+for (i in seq_along(stepwiseModels)) {
+  
+  # 1. Extract the actual model object using double brackets
+  current_model <- stepwiseModels[[i]]
+  
+  # 2. Run the influence plot (this will draw the plot to your screen)
+  # and save the resulting outlier data to the list
+  infPlots[[infNames[i]]] <- influencePlot(current_model, main = infNames[i])
+  
+}
+
+rm(current_model)
+
+# View the influential pointsastYearCO for the first model:
+# print(infPlots$upperInf)
+```
+
+#### Outliers in dataframe
+
+```{r}
+
+# Calculate Z-scores for all numeric columns
+df_zscores <- scaledData %>%
+  mutate(across(where(is.numeric), 
+                ~ (. - mean(., na.rm = TRUE)) / sd(., na.rm = TRUE), 
+                .names = "{.col}_z")) # Appends "_z" to the new columns
+
+# Count how many variables in each row are outliers (e.g., > 2 SDs)
+threshold <- 2 
+
+df_outlier_check <- df_zscores %>%
+  # Check absolute value of z-scores against the threshold
+  mutate(outliers_in_row = rowSums(abs(dplyr::select(., ends_with("_z"))) > threshold, na.rm = TRUE))
+
+
+
+# 2. Define the exact columns you want to check
+cols_to_check <- c("UpperD", "LowerD", "StomatalRatio", "SLA" )
+
+# 3. Calculate and count
+df_with_counts <- scaledData %>%
+  mutate(
+    # Changed all_of to any_of
+    outlier_count = rowSums(
+      across(any_of(cols_to_check), ~ abs(. - mean(., na.rm = TRUE)) / sd(., na.rm = TRUE)) >= 2, 
+      na.rm = TRUE
+    )
+  )
+
+print(df_with_counts)
+#View(df_with_counts)
+
+#View(df_outlier_check)
+
+```
+
+## Delayed Model:
+
+### StepAIC
+
+```{r}
+models <- c("UpperD", "LowerD", "StomatalRatio", "SLA", "tweight", "tarea")
+modelNames <- c("DelayedUpper", "DelayedLower", "DelayedSR", "DelayedSLA", "DelayedMass", "DelayedArea")
+
+initialModels <- list()
+delayedStep <- list()
+
+for (i in seq_along(models)) {
+  
+  cat("\n==================================================\n")
+  cat("Running stepAIC for:", models[i], "\n")
+  cat("==================================================\n")
+  
+  # 1. Identify only the columns needed for THIS specific model
+  needed_columns <- c(models[i], "tTempMax", "tTempMin", "tPrecip", "LastYearCO2")
+  
+  # 2. Subset the data to just those columns, THEN omit NAs
+  # This saves rows that might have NAs in unrelated columns
+  model_data <- na.omit(delayScaledData[, needed_columns])
+  
+  # Print the number of rows being used to ensure we have enough data
+  cat("Number of observations used:", nrow(model_data), "\n\n")
+  
+  # 3. Dynamically build the formula
+  f <- as.formula(paste(models[i], "~ tTempMax + tTempMin + tPrecip + LastYearCO2"))
+  
+  # 4. Fit the initial full model using the custom clean data
+  full_model <- lm(f, data = model_data)
+  initialModels[[modelNames[i]]] <- full_model
+  
+  # 5. Run the stepwise regression
+  step_model <- stepAIC(full_model, direction = "both", trace = TRUE)
+  
+  # 6. Store and print
+  delayedStep[[modelNames[i]]] <- step_model
+  #print(summary(step_model))
+  
+}
+
+rm(initialModels)
+
+# remove comments to see individual summaries
+# summary(delayedStep$DelayedUpper)
+ #summary(delayedStep$DelayedLower)
+# summary(delayedStep$DelayedSR)
+# 
+ summary(delayedStep$DelayedMass)
+# summary(delayedStep$DelayedArea)
+# summary(delayedStep$DelayedSLA)
+```
+
+Upper: No relation
+
+Lower: Max Temp + CO2 (Significant)
+
+SR: Max Temp + Min Temp + Last Year CO2 (Significant)
+
+SLA: No relation
+
+Mass: Min Temp + Precip + CO2 (Very Significant)
+
+Area: Precip + CO2 (Very Significant)
+
+Upper = no predictive model
+
+Lower = TMin (Significant)
+
+SR = TMin (not Significant)
+
+Mass = CO2 (Very Significant)
+
+Area = CO2 (Very Significant)
+
+SLA = No relation
+
+### Diagnostics
+
+#### 2x2 Diagnostics Plot
+
+```{r}
+for (model_name in names(delayedStep)) {
+  
+  cat("\n--- Generating Diagnostic Plots for:", model_name, "---\n")
+  
+  # Set up the 2x2 grid
+  par(mfrow = c(2, 2))
+  
+  # Extract the model by name and plot it
+  plot(delayedStep[[model_name]], main = model_name)
+  
+}
+```
+
+#### Influence Plot:
+
+```{r}
+infNames <- c("DelayUpper", "DelayLower", "DelaySR", "DelaySLA",
+              "DelayWeight", "DelayArea")
+dInfPlots <- list()
+
+# FIX: Changed 'fittedModels' to 'stepwiseModels'
+for (i in seq_along(delayedStep)) {
+  
+  # 1. Extract the actual model object using double brackets
+  current_model <- delayedStep[[i]]
+  
+  # 2. Run the influence plot (this will draw the plot to your screen)
+  # and save the resulting outlier data to the list
+  dInfPlots[[infNames[i]]] <- influencePlot(current_model, main = infNames[i])
+  
+}
+
+rm(current_model)
+
+# View the influential points for the first model:
+
+```
+
+# Multiple correlation Matrix
+
+## Current
+
+```{r}
+
+# 2. Subset the data to include only the specified environmental variables
+env_data <- scaledData[, c("tTempMin", "tTempMax", "Yearly_CO2", "tPrecip")]
+
+# 3. Calculate the multiple correlation matrix
+# The use = "complete.obs" argument ensures that any rows with missing (NA) values 
+# in these columns are excluded from the calculation.
+cor_matrix <- cor(env_data, use = "complete.obs")
+
+# 4. View the correlation matrix
+print(cor_matrix)
+
+# Plot the correlation matrix
+corrplot(cor_matrix, method = "circle", type = "upper", 
+         tl.col = "black", tl.srt = 45, 
+         title = "Environmental Variables Correlation Matrix (Current)",
+         mar = c(3, 0, 3, 0) )
+```
+
+## Delayed
+
+```{r}
+
+# 2. Subset the data to include only the specified environmental variables
+env_data <- delayScaledData[, c("tTempMin", "tTempMax", "LastYearCO2", "tPrecip")]
+
+# 3. Calculate the multiple correlation matrix
+# The use = "complete.obs" argument ensures that any rows with missing (NA) values 
+# in these columns are excluded from the calculation.
+cor_matrix <- cor(env_data, use = "complete.obs")
+
+# 4. View the correlation matrix
+print(cor_matrix)
+
+# Plot the correlation matrix
+ corrplot(cor_matrix, method = "circle", type = "upper", 
+         tl.col = "black", tl.srt = 45, 
+         title = "Environmental Variables Correlation Matrix",
+         mar = c(3, 0, 3, 0) )
+```
+
+# Figures:
+
+## Save Linear Models
+
+```{r}
+# Current
+
+cU <- lm(formula = UpperD ~ 1, data = scaledData)
+cL <- lm(formula = LowerD ~ tTempMin, data = scaledData)
+cSR <- lm(formula = StomatalRatio ~ tTempMin, data = scaledData)
+
+
+cM <- lm(formula = tweight ~ Yearly_CO2, data = scaledData)
+cA <- lm(formula = tarea ~ Yearly_CO2, data = scaledData)
+cSLA <- lm(formula = SLA ~ 1, data = scaledData)
+
+# Past
+
+pU <- lm(formula = UpperD ~ 1, data = delayScaledData)
+pL <- lm(formula = LowerD ~ tTempMax + LastYearCO2, data = delayScaledData)
+pSR <- lm(formula = StomatalRatio ~ tTempMax + tTempMin + tPrecip + LastYearCO2, data = delayScaledData)
+
+
+pM <- lm(formula = tweight ~ tTempMin + tPrecip + LastYearCO2, data = delayScaledData)
+pA <- lm(formula = tarea ~ tPrecip + LastYearCO2, data = delayScaledData)
+pSLA <- lm(formula = SLA ~ 1, data = delayScaledData)
+```
+
+## Current Models
+
+### Upper Epidermis
+
+Linear Model doesn't work with environmental variables
+
+```{r}
+summary(cU)
+
+```
+
+### Lower Epidermis
+
+```{r}
+#summary(cL)
+
+cLFig <- make_reg_plot(
+  data = scaledData,
+  xvar = "tTempMin",
+  yvar = "LowerD",
+  xlab = "Min Temp. (\u00b0C)",
+  ylab = "Lower Stomatal Density",
+  #panel_label = "Test",
+  eq_x = "right",
+  eq_y = "bottom",
+  plot_title = "Lower Density vs. Minimum Temp",
+  title_size = 18
+)
+
+
+
+ggsave("ldPlot.png", plot = cLFig,  path = "../figures")
+```
+
+### Stomatal Ratio
+
+```{r}
+summary(cSR)
+
+cSRFig <- make_reg_plot(
+  data = scaledData,
+  xvar = "StomatalRatio",
+  yvar = "tTempMin",
+  xlab = "Stomatal Ratio",
+  ylab = "Min Temp. (\u00b0C)",
+  #panel_label = " ",
+  eq_x = "right",
+  eq_y = "top",
+  plot_title = "Minimum Temp vs. Stomatal Ratio",
+  title_size = 15
+)
+
+print(cSRFig)
+```
+
+### Mass
+
+```{r}
+summary(cM)
+
+cMFig <- make_reg_plot(
+  data = scaledData,
+  xvar = "tweight",
+  yvar = "Yearly_CO2",
+  xlab = "Mass (g)",
+  ylab = expression("[CO"[2]*"]"),
+  panel_label = " ",
+  eq_x = "right",
+  eq_y = "bottom",
+  plot_title = "CO2 Concentration vs. Mass",
+  title_size = 15
+)
+
+print(cMFig)
+```
+
+### Area
+
+```{r}
+summary(cA)
+
+cAFig <- make_reg_plot(
+  data = scaledData,
+  xvar = "tarea",
+  yvar = "Yearly_CO2",
+  xlab = expression("cm"^2),
+  ylab = expression("[CO"[2]*"]"),
+  #panel_label = " ",
+  eq_x = "right",
+  eq_y = "bottom",
+  plot_title = expression("[CO"[2]*"] vs. Area (Scaled)"),
+  title_size = 15
+)
+
+print(cAFig)
+
+ggsave("ldplot.png", plot = cLFig,  path = "../figures")
+```
+
+### SLA
+
+```{r}
+summary(cSLA)
+```
+
+No model
+
+## Delayed Models
+
+### Upper
+
+```{r}
+summary(pU)
+```
+
+No best model
+
+### Lower
+
+```{r}
+summary(pL)
+# MaxT & CO2
+
+pLFigA <- make_reg_plot(
+  data = delayScaledData,
+  xvar = "tTempMax",
+  yvar = "LowerD",
+  xlab = "Temperature",
+  ylab = "Lower Stomatal Density",
+  panel_label = "A",
+  eq_x = "right",
+  eq_y = "top",
+  eq_size = 3,
+  title_size = 15,
+  title_margin = 5
+)
+
+pLFigB <- make_reg_plot(
+  data = delayScaledData,
+  xvar = "LastYearCO2",
+  yvar = "LowerD",
+  xlab = expression("CO"[2]*" Concentration"),
+  ylab = "LSD",
+  panel_label = "B",
+  eq_x = "right",
+  eq_y = "top",
+  eq_size = 3,
+  #plot_title = expression("[CO"[2]*"]"),
+  title_size = 15,
+  title_margin = 5
+)
+
+
+ldPlot <- combine_plots2(
+  p1 = pLFigA,
+  p2 = pLFigB,
+  )
+
+ldPlot
+
+#ggsave("ldPlot.png",  path = "../figures")
+```
+
+### Stomatal Ratio
+
+```{r message=FALSE, warning=FALSE}
+summary(pSR)
+
+
+# MinT, MaxT, Precip, & CO2
+
+ar <- .5
+
+pSRFigA <- make_reg_plot(
+  data = delayScaledData,
+  xvar = "tTempMin",
+  yvar = "StomatalRatio",
+  xlab = "\u00b0C",
+  ylab = "SR",
+  panel_label = "A",
+  eq_x = "right",
+  eq_y = "top",
+  eq_size = 2,
+  plot_title = "Min Temp.",
+  title_size = 15,
+  title_margin = 5,
+  aspect_ratio = ar
+)
+
+pSRFigB <- make_reg_plot(
+  data = delayScaledData,
+  xvar = "tTempMax",
+  yvar = "StomatalRatio",
+  xlab = "\u00b0C",
+  ylab = "SR",
+  panel_label = "B",
+  eq_x = "right",
+  eq_y = "top",
+  eq_size = 2,
+  plot_title = "Max Temp.",
+  title_size = 15,
+  title_margin = 5,
+  aspect_ratio = ar
+)
+
+pSRFigC <- make_reg_plot(
+  data = delayScaledData,
+  xvar = "tPrecip",
+  yvar = "StomatalRatio",
+  xlab = "in",
+  ylab = "SR",
+  panel_label = "C",
+  eq_x = "right",
+  eq_y = "top",
+  eq_size = 2,
+  plot_title = "Precip.",
+  title_size = 15,
+  title_margin = 5,
+  aspect_ratio = ar
+)
+
+pSRFigD <- make_reg_plot(
+  data = delayScaledData,
+  xvar = "StomatalRatio",
+  yvar = "LastYearCO2",
+  xlab = "ppm",
+  ylab = "SR",
+  panel_label = "D",
+  eq_x = "right",
+  eq_y = "top",
+  eq_size = 2,
+  plot_title = expression("[CO"[2]*"]"),
+  title_size = 10,
+  title_margin = 5,
+  aspect_ratio = ar
+)
+
+
+srPlot <- combine_plots2(
+  p1 = pSRFigA,
+  p2 = pSRFigB,
+  p3 = pSRFigC,
+  p4 = pSRFigD,
+  )
+
+srPlot
+
+ggsave("srPlot.png", path = "../figures")
+```
+
+### Mass
+
+```{r message=FALSE, warning=FALSE}
+summary(pM)
+
+
+# tweight ~ tTempMin + tPrecip + LastYearCO2
+
+
+
+
+pMFigA <- make_reg_plot(
+  data = delayScaledData,
+  xvar = "tTempMax",
+  yvar = "tweight",
+  xlab = "\u00b0C",
+  ylab = "g",
+  panel_label = "A",
+  elementSize = 12,
+  eq_x = "right",
+  eq_y = "top",
+  eq_size = 3,
+  plot_title = "Max Temp.",
+  title_size = 15,
+  title_margin = 5,
+  #aspect_ratio = 1
+)
+
+pMFigB <- make_reg_plot(
+  data = delayScaledData,
+  xvar = "tPrecip",
+  yvar = "tweight",
+  xlab = "in",
+  ylab = "g",
+  panel_label = "B",
+  elementSize = 12,
+  eq_x = "right",
+  eq_y = "top",
+  eq_size = 3,
+  plot_title = "Precip.",
+  title_size = 15,
+  title_margin = 5,
+  #aspect_ratio = 1
+)
+
+pMFigC <- make_reg_plot(
+  data = delayScaledData,
+  xvar = "LastYearCO2",
+  yvar = "tweight",
+  xlab = "ppm",
+  ylab = "g",
+  panel_label = "C",
+  elementSize = 12,
+  eq_x = "right",
+  eq_y = "bottom",
+  eq_size = 3,
+  plot_title = expression("[CO"[2]*"]"),
+  title_size = 10,
+  title_margin = 5,
+  #aspect_ratio = .5
+)
+
+
+mPlot <- combine_plots2(
+  p1 = pMFigA,
+  p2 = pMFigB,
+  p3 = pMFigC,
+  )
+
+
+mPlot
+
+ggsave("mPlot.png", path = "../figures")
+```
+
+### Area
+
+```{r message=FALSE, warning=FALSE}
+summary(pA)
+
+
+# tarea ~ tPrecip + LastYearCO2
+
+
+
+
+
+pMFigA <- make_reg_plot(
+  data = delayScaledData,
+  xvar = "tPrecip",
+  yvar = "tarea",
+  xlab = "in",
+  ylab = expression("cm"^2),
+  panel_label = "A",
+  elementSize = 12,
+  eq_x = "right",
+  eq_y = "top",
+  eq_size = 3,
+  plot_title = "Precip.",
+  title_size = 15,
+  title_margin = 5,
+  aspect_ratio = 1
+)
+
+pMFigB <- make_reg_plot(
+  data = delayScaledData,
+  xvar = "LastYearCO2",
+  yvar = "tarea",
+  xlab = "ppm",
+  ylab = expression("cm"^2),
+  panel_label = "B",
+  elementSize = 12,
+  eq_x = "right",
+  eq_y = "top",
+  eq_size = 3,
+  plot_title = expression("[CO"[2]*"]"),
+  title_size = 10,
+  title_margin = 5,
+  aspect_ratio = 1
+)
+
+
+aPlot <- combine_plots2(
+  p1 = pMFigA,
+  p2 = pMFigB,
+  )
+
+aPlot
+
+#ggsave("aPlot.png", path = "../figures")
+```
+
+# Notes:
+
+Just get growing season averages
+
+Might want to do total precip instead of avg monthly
+
+Go forward without removing outliers
+
+Run AIC
+
+Evaluate par(2/2)
+
+## Compare 2 linear regressions
+
+```{r}
+AIC(cU, pU)
+AIC(cL, pL)
+AIC(cSR, pSR)
+
+AIC(cM, pM)
+AIC(cA, pA)
+AIC(cSLA, pSLA)
+```
+
+```{r}
+BIC(cU, pU)
+BIC(cL, pL)
+BIC(cSR, pSR)
+BIC(cM, pM)
+BIC(cA, pA)
+BIC(cSLA, pSLA)
+```
+
+# April 1 meeting:
+
+The difference between the estimates in the AIC and the slopes is that the AIC estimates specifically hold the other variables constant. The scatter plot doesn't consider the other variables at all. Because the other variables are disregarded, and not held constant, the linear models are different.
+
+I was wrong when I said the plots that I made were partial regression (same thing as added variable plot). The current plots are basic scatter plots and don't hold other values steady. The partial regressions for the models are below.
+
+\# Run your model
+
+avTest \<- lm(LowerD \~ tTempMax + LastYearCO2, data = model_data)
+
+```{r}
+# Generate Added-Variable plots
+avPlots(pL)
+```
+
+Make custom functin
+
+
+
+Test it:
+
+```{r}
+
+summary(pL)
+
+# Generate the added-variable plot for Temperature
+plot_temp <- make_av_plot(
+  model = pL, 
+  var_of_interest = "tTempMax",
+  xlab = "Temperature Residuals", 
+  ylab = "LSD Residuals",
+  panel_label = "A",
+)
+
+# Generate the added-variable plot for CO2
+plot_co2 <- make_av_plot(
+  model = pL, 
+  var_of_interest = "LastYearCO2",
+  xlab = "CO2 Residuals", 
+  panel_label = "B",
+)
+
+# Display them
+plot_temp
+plot_co2
+
+
+
+complot <- combine_plots(
+  p1 = plot_temp,
+  p2 = plot_co2,
+  )
+
+```
+
+Testing new layout
+
+
+
+
+
+
+## AV Plots
+
+### Lower
+```{r}
+
+summary(pL)
+
+# Generate the added-variable plot for Temperature
+pLFigA <- make_av_plot(
+  model = pL, 
+  var_of_interest = "tTempMax",
+  xlab = "Max Temperature Residuals", 
+  ylab = "Lower Stomatal Density Residuals",
+  panel_label = "A",
+)
+
+# Generate the added-variable plot for CO2
+pLFigB <- make_av_plot(
+  model = pL, 
+  var_of_interest = "LastYearCO2",
+  xlab = expression("CO"[2]*" Residuals"), 
+  panel_label = "B",
+)
+
+
+
+complot <- combine_plots2(
+  p1 = pLFigA,
+  p2 = pLFigB,
+  )
+
+ggsave("ldPlot.png",  path = "../figures")
+```
+
+
+
+### Stomatal Ratio
+
+```{r}
+
+# Generate the added-variable plot for Temperature
+pSRFigA <- make_av_plot(
+  model = pSR, 
+  var_of_interest = "tTempMin",
+  xlab = "Min Temperature Residuals", 
+  ylab = "Stomatal Ratio",
+  panel_label = "A",
+)
+
+pSRFigB <- make_av_plot(
+  model = pSR, 
+  var_of_interest = "tTempMax",
+  xlab = "Max Temperature Residuals", 
+  panel_label = "B",
+)
+
+
+# Generate the added-variable plot for Precip
+pSRFigC <- make_av_plot(
+  model = pSR, 
+  var_of_interest = "tPrecip",
+  xlab = expression("Precip. Residuals"), 
+  panel_label = "C",
+)
+
+# Generate the added-variable plot for CO2
+pSRFigD <- make_av_plot(
+  model = pSR, 
+  var_of_interest = "LastYearCO2",
+  xlab = expression("CO"[2]*" Residuals"), 
+  panel_label = "D",
+)
+
+srPlot <- combine_plots2(
+  p1 = pSRFigA,
+  p2 = pSRFigB,
+  p3 = pSRFigC,
+  p4 = pSRFigD,
+  )
+
+ggsave("srPlot.png",  path = "../figures")
+```
+
+
+### Mass
+
+
+```{r}
+
+# Generate the added-variable plot for Temperature
+
+pMFigA <- make_av_plot(
+  model = pM, 
+  var_of_interest = "tTempMin",
+  xlab = "Min Temperature Residuals", 
+  ylab = "Mass",
+  panel_label = "A",
+)
+
+
+# Generate the added-variable plot for Precip
+pMFigB <- make_av_plot(
+  model = pM, 
+  var_of_interest = "tPrecip",
+  xlab = expression("Precip. Residuals"), 
+  panel_label = "B",
+)
+
+# Generate the added-variable plot for CO2
+pMFigC <- make_av_plot(
+  model = pM, 
+  var_of_interest = "LastYearCO2",
+  xlab = expression("CO"[2]*" Residuals"), 
+  panel_label = "C",
+)
+
+mPlot <- combine_plots2(
+  p1 = pMFigA,
+  p2 = pMFigB,
+  p3 = pMFigC,
+  )
+
+ggsave("mPlot.png",  path = "../figures")
+```
+
+### Area
+
+```{r}
+
+
+# Generate the added-variable plot for Precip
+pAFigA <- make_av_plot(
+  model = pA, 
+  var_of_interest = "tPrecip",
+  xlab = expression("Precip. Residuals"), 
+  ylab = "Area",
+  panel_label = "A",
+)
+
+# Generate the added-variable plot for CO2
+pAFigB <- make_av_plot(
+  model = pA, 
+  var_of_interest = "LastYearCO2",
+  xlab = expression("CO"[2]*" Residuals"), 
+  panel_label = "B",
+)
+
+aPlot <- combine_plots2(
+  p1 = pAFigA,
+  p2 = pAFigB
+  )
+
+ggsave("aPlot.png",  path = "../figures")
+```
